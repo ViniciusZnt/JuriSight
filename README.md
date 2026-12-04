@@ -14,7 +14,9 @@
 | **Proposta (RFC)** | [`docs/RFC 4.2.md`](docs/RFC%204.2.md) |
 | **Linha de projeto** | IA (Portfólio — Engenharia de Software, Católica SC) |
 
-## Como funciona
+**Autor:** Vinicius Gabriel Zanatta\
+**Curso:** Engenharia de Software — Católica SC\
+**Linha de Projeto:** IA (NLP + Busca Híbrida)
 
 1. **Contexto:** o PDF do caso é lido em memória e um LLM local (Llama 3.2 3B, via Ollama) extrai a estrutura argumentativa. O advogado revisa e corrige essa estrutura antes de buscar.
 2. **Busca híbrida:** BM25 (termos exatos, como "NR-15") + busca vetorial no Qdrant (sentido da tese), fundidas por Reciprocal Rank Fusion, com filtro restrito opcional (dispositivos, expressões, tribunal, fase).
