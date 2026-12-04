@@ -10,7 +10,7 @@ A análise de qualidade e cobertura roda no CI (SonarCloud, secret `SONAR_TOKEN`
 
 **Autor:** Vinicius Gabriel Zanatta\
 **Curso:** Engenharia de Software — Católica SC\
-**Linha de Projeto:** IA (GraphRAG + NLP + Busca Híbrida)
+**Linha de Projeto:** IA (NLP + Busca Híbrida)
 
 ---
 
