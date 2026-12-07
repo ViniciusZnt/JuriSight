@@ -83,6 +83,39 @@ pareado com correção de **Holm**, Wilcoxon com Benjamini-Hochberg como checage
 bootstrap (10.000 reamostragens, seed fixa). Como a correção depende de quantos contrastes
 entram (`m_holm` no JSON), **só cite p ajustado de uma run com todos os sistemas**.
 
+## Resultados medidos: 1º resultado (P@1)
+
+A coleta final é a planilha simples de `avaliacao.planilha_coleta`: 30 teses (15 de advogados e
+15 sintéticas inspiradas nelas, misturadas e sem rótulo), cada uma com o 1º resultado da busca de
+produção de 04/11/2026 (híbrido RRF com o FlashRank `ms-marco-MultiBERT-L-12` sobre 30 candidatos;
+a triagem S7 veio depois). Uma avaliadora (estudante de Direito) julgou os 30 pares.
+O número vale para essa versão da busca, não para a de hoje com a triagem por IA.
+
+Arquivos desta pasta:
+
+- `2-julgamento-relevancia-e-stance(Final).xlsx`: a planilha devolvida pela avaliadora (30 linhas).
+- `2-origem-das-teses.csv`: origem de cada linha (`advogado` ou `sintetica`) e, nas sintéticas,
+  a tese de advogado que a inspirou. A planilha não mostra a origem para não influenciar quem julga;
+  com este arquivo dá para conferir a divisão 15/15 sem o banco.
+- `2-resultado-p1-2026-12-01.json`: a saída de `metricas --json` da tabela abaixo.
+
+```bash
+uv run python -m avaliacao.planilha_coleta metricas "docs/avaliacao/2-julgamento-relevancia-e-stance(Final).xlsx" [--json SAIDA]
+```
+
+O comando lê a origem das teses do banco de avaliação.
+
+| Teses | n | P@1 (nota >= 2) | IC95% (Wilson) | P@1 só nota 3 | Nota média |
+|-------|---|-----------------|----------------|---------------|------------|
+| Todas | 30 | **0,767** | 0,59–0,88 | 0,467 | 2,10 |
+| Advogados | 15 | 0,800 | 0,55–0,93 | 0,533 | 2,20 |
+| Sintéticas | 15 | 0,733 | 0,48–0,89 | 0,400 | 2,00 |
+
+Notas 0/1/2/3: 4/3/9/14. Stance dos 23 relevantes: 16 fortalecem, 7 enfraquecem (busca sem filtro
+de provimento). Uma linha por tese mede só o P@1: P@5, P@10 (metas da RFC), nDCG@10 e a comparação
+entre sistemas ficam sem medição. Sem segundo avaliador, não há kappa nem adjudicação; a planilha
+não tem e-mail em B2, então ela não foi importada com `planilha_julgamento importar`.
+
 ## Resultados medidos: latência por sistema
 
 Mediana / p95, em segundos, de um smoke em 5 teses; inclui a busca inteira, medida nesta
