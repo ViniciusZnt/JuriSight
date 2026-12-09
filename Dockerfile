@@ -11,7 +11,17 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-build --no-install-project
 
-COPY . .
+# Só o código do backend, pasta por pasta: nada do contexto entra por engano (.env, dumps, chaves).
+# Uma pasta por COPY, porque um COPY com várias pastas copiaria o conteúdo delas misturado em /app.
+COPY query ./query
+COPY auth ./auth
+COPY conversations ./conversations
+COPY scraper ./scraper
+COPY processing ./processing
+COPY indexing ./indexing
+COPY pipeline ./pipeline
+COPY utils ./utils
+COPY avaliacao ./avaliacao
 
 EXPOSE 8000
 CMD ["uv", "run", "--no-sync", "uvicorn", "query.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
