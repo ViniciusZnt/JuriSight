@@ -91,7 +91,7 @@ def planilha(tmp_path):
     pares = {t.id: [Par(uuid.uuid4(), t.id, f"d{i}", ["hibrido"])] for i, t in enumerate((real, sintetica))}
     itens = [(t, pares[t.id][0], _doc(i)) for i, t in enumerate((real, sintetica))]
     caminho = tmp_path / "coleta.xlsx"
-    pc.exportar_coleta(itens, caminho, seed=1)
+    pc.exportar_coleta(itens, caminho, seed=1, raiz=tmp_path)
     return caminho, _FakeStore([real, sintetica], pares)
 
 
@@ -171,3 +171,127 @@ def test_metricas_da_coleta_p1_stance_e_por_origem():
     lo, hi = r["p1_ic95"]
     assert 0.29 < lo < 0.31 and 0.95 < hi < 0.96  # Wilson, 3/4
     assert r["por_origem"]["advogado"]["p1"] == 1.0 and r["por_origem"]["sintetica"]["p1"] == 0.0
+
+
+# --- caminhos de saída, 1º resultado e CLI ---------------------------------------
+
+
+def test_caminho_de_saida_fica_dentro_do_projeto(tmp_path):
+    assert pc.caminho_no_projeto("data/eval/x.xlsx", tmp_path) == tmp_path.resolve() / "data" / "eval" / "x.xlsx"
+    assert pc.caminho_no_projeto(tmp_path / "y.json", tmp_path) == tmp_path.resolve() / "y.json"
+    for fora in ("../fora.xlsx", "data/../../fora.xlsx", "/etc/passwd"):
+        with pytest.raises(ValueError, match="dentro de"):
+            pc.caminho_no_projeto(fora, tmp_path)
+
+
+def test_exportar_recusa_saida_fora_do_projeto(tmp_path):
+    with pytest.raises(ValueError, match="dentro de"):
+        pc.exportar_coleta([], "../fora.xlsx", raiz=tmp_path)
+    assert not (tmp_path.parent / "fora.xlsx").exists()
+
+
+class _FakeRetriever:
+    def __init__(self):
+        self.docs = {"d1": _doc(1)}
+
+    def fetch(self, ids, completo=True):
+        return {i: self.docs[i] for i in ids}
+
+
+class _StorePares:
+    def __init__(self):
+        self.chamadas = []
+
+    def adicionar_pares(self, tese_id, canais):
+        self.chamadas.append((tese_id, canais))
+        return [Par(uuid.uuid4(), tese_id, next(iter(canais)), ["hibrido"])]
+
+
+def test_primeiro_resultado_pede_os_50_do_query_e_grava_o_par(monkeypatch):
+    from query.search import pipeline
+
+    chamadas = []
+
+    def buscar(estrutura, **kw):
+        chamadas.append(kw)
+        return [SimpleNamespace(id="d1"), SimpleNamespace(id="d2")]
+
+    monkeypatch.setattr(pipeline, "buscar", buscar)
+    tese, store, deps = _tese("texto"), _StorePares(), SimpleNamespace(hybrid="h", retriever=_FakeRetriever())
+    par, doc = pc.primeiro_resultado(tese, store, deps)
+    assert chamadas == [{"hybrid": "h", "retriever": deps.retriever, "n_resultados": pipeline.N_RESULTADOS_TRIAGEM}]
+    assert store.chamadas == [(tese.id, {"d1": ["hibrido"]})]
+    assert par.documento_id == "d1" and doc.id_documento == "d1"
+
+
+def test_primeiro_resultado_sem_resultado_falha(monkeypatch):
+    from query.search import pipeline
+
+    monkeypatch.setattr(pipeline, "buscar", lambda estrutura, **kw: [])
+    with pytest.raises(ValueError, match="não devolveu nada"):
+        pc.primeiro_resultado(_tese("texto"), _StorePares(), SimpleNamespace(hybrid=None, retriever=_FakeRetriever()))
+
+
+def test_cli_metricas_imprime_e_grava_json(planilha, monkeypatch, tmp_path, capsys):
+    import json
+
+    from avaliacao import contexto
+
+    caminho, store = planilha
+    _responder(caminho, {0: 3, 1: 1}, {0: "fortalece"})
+    monkeypatch.setattr(contexto, "carregar_store", lambda: store)
+    monkeypatch.setattr(pc, "ROOT", tmp_path)
+    pc.main(["metricas", str(caminho), "--json", "saida/p1.json"])
+    r = json.loads((tmp_path / "saida" / "p1.json").read_text(encoding="utf-8"))
+    assert r["n"] == 2 and r["p1"] == 0.5 and set(r["por_origem"]) == {"advogado", "sintetica"}
+    out = capsys.readouterr().out
+    assert "todas" in out and "advogado" in out and "P@1=0.500" in out
+
+
+def test_cli_metricas_recusa_json_fora_do_projeto(planilha, monkeypatch, tmp_path):
+    from avaliacao import contexto
+
+    caminho, store = planilha
+    _responder(caminho, {0: 3})
+    monkeypatch.setattr(contexto, "carregar_store", lambda: store)
+    monkeypatch.setattr(pc, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="dentro de"):
+        pc.main(["metricas", str(caminho), "--json", "../fora.json"])
+
+
+def test_cli_sinteticas(monkeypatch, capsys):
+    from avaliacao import contexto
+    from query.enrichment import query_enrichment
+
+    store = _FakeStore([])
+    monkeypatch.setattr(contexto, "carregar_store", lambda: store)
+    monkeypatch.setattr(query_enrichment, "QueryEnricher", _FakeEnricher)
+    pc.main(["sinteticas"])
+    assert "0 sintética(s) criada(s)" in capsys.readouterr().out
+
+
+def test_cli_exportar_grava_uma_linha_por_tese(monkeypatch, tmp_path, capsys):
+    from avaliacao import contexto
+
+    real = _tese("texto da real")
+    store = _FakeStore([real])
+    par = Par(uuid.uuid4(), real.id, "d1", ["hibrido"])
+    monkeypatch.setattr(contexto, "carregar_dependencias", lambda: SimpleNamespace(store=store))
+    monkeypatch.setattr(pc, "primeiro_resultado", lambda tese, st, deps: (par, _doc(1)))
+    monkeypatch.setattr(pc, "ROOT", tmp_path)
+    pc.main(["exportar", "--saida", "eval/coleta.xlsx"])
+    ws = openpyxl.load_workbook(tmp_path / "eval" / "coleta.xlsx")[pj.ABA_COLETA]
+    assert ws.cell(2, 3).value == "texto da real"
+    assert "1 linhas" in capsys.readouterr().out
+
+
+def test_cli_exportar_recusa_saida_fora_antes_de_buscar(monkeypatch, tmp_path):
+    from avaliacao import contexto
+
+    def nao_chame():
+        raise AssertionError("carregou as dependências antes de validar a saída")
+
+    monkeypatch.setattr(contexto, "carregar_dependencias", nao_chame)
+    monkeypatch.setattr(pc, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="dentro de"):
+        pc.main(["exportar", "--saida", "../fora.xlsx"])
