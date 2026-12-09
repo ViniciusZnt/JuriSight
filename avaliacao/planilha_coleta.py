@@ -17,7 +17,6 @@ import argparse
 import json
 import math
 import random
-import sys
 import uuid
 from pathlib import Path
 
@@ -32,6 +31,7 @@ from avaliacao.planilha_julgamento import (
     _trecho_ementa,
 )
 
+ROOT = Path(__file__).resolve().parent.parent
 SAIDA_PADRAO = "data/eval/2-julgamento-relevancia-e-stance.xlsx"
 RECLAMANTE, RECLAMADA = "A favor do reclamante (trabalhador)", "A favor da reclamada (empresa)"
 OPOSTO = {"reclamante": ("reclamada", RECLAMADA), "reclamada": ("reclamante", RECLAMANTE)}
@@ -96,6 +96,19 @@ def teses_da_coleta(store) -> list:
 # --- planilha -----------------------------------------------------------------
 
 
+def caminho_no_projeto(caminho, raiz: Path | None = None) -> Path:
+    """O caminho resolvido, desde que fique dentro do projeto: a CLI só grava arquivos no repositório.
+
+    Raises: ValueError se o caminho (relativo à raiz, ou absoluto) sair da raiz, inclusive por "..".
+    """
+    raiz = (raiz or ROOT).resolve()
+    destino = (raiz / caminho).resolve()
+    if not destino.is_relative_to(raiz):
+        raise ValueError(f"{caminho}: o arquivo de saída precisa ficar dentro de {raiz}")
+    return destino
+
+
+
 def _aba_instrucoes(wb: Workbook) -> None:
     ws = wb.active
     ws.title = ABA_INSTRUCOES_COLETA
@@ -155,25 +168,29 @@ def _aba_julgamento(wb: Workbook, itens: list) -> None:
     ws.protection.formatRows = False
 
 
-def exportar_coleta(itens: list, caminho, seed: int = 42) -> None:
-    """Grava a planilha. `itens`: (tese, par, documento), um por linha, em ordem sorteada."""
+def exportar_coleta(itens: list, caminho, seed: int = 42, raiz: Path | None = None) -> None:
+    """Grava a planilha dentro de `raiz` (padrão: o projeto). `itens`: (tese, par, documento), um por linha, em ordem sorteada."""
+    destino = caminho_no_projeto(caminho, raiz)
     ordem = sorted(itens, key=lambda i: str(i[0].id))
     random.Random(seed).shuffle(ordem)
     wb = Workbook()
     _aba_instrucoes(wb)
     _aba_julgamento(wb, ordem)
-    caminho = Path(caminho)
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(caminho)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(destino)
 
 
-def primeiro_resultado(tese, store, deps, reranker) -> tuple:
-    """(par, documento) do 1º resultado da busca de produção para a tese."""
+def primeiro_resultado(tese, store, deps) -> tuple:
+    """(par, documento) do 1º resultado do /query para a tese: o topo do RRF, sem a triagem por IA.
+
+    Pede os mesmos 50 do /query, e não 1: o RRF de listas mais curtas pode trocar o primeiro.
+    A planilha julgada em 01/12 veio da busca de 04/11, ainda com o reranker FlashRank.
+    """
     from query.enrichment.schema import EstruturaArgumentativa
-    from query.search.pipeline import buscar
+    from query.search.pipeline import N_RESULTADOS_TRIAGEM, buscar
 
     cards = buscar(EstruturaArgumentativa.model_validate(tese.estrutura),
-                   hybrid=deps.hybrid, retriever=deps.retriever, reranker=reranker)
+                   hybrid=deps.hybrid, retriever=deps.retriever, n_resultados=N_RESULTADOS_TRIAGEM)
     if not cards:
         raise ValueError(f"tese {tese.id}: a busca não devolveu nada")
     # upsert: a busca não é 100% repetível, e o 1º resultado pode estar fora do pool montado antes
@@ -236,7 +253,7 @@ def _imprimir(r: dict, rotulo: str) -> None:
 # --- CLI ----------------------------------------------------------------------
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m avaliacao.planilha_coleta", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -257,26 +274,26 @@ def main(argv: list[str] | None = None) -> int:
         for origem, sub_r in r.get("por_origem", {}).items():
             _imprimir(sub_r, origem)
         if args.json:
-            Path(args.json).write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
-        return 0
+            destino = caminho_no_projeto(args.json)
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
+        return
 
     if args.cmd == "sinteticas":
         from avaliacao.contexto import carregar_store
         from query.enrichment.query_enrichment import QueryEnricher
 
         print(f"{criar_sinteticas(carregar_store(), QueryEnricher())} sintética(s) criada(s)")
-        return 0
+        return
 
     from avaliacao.contexto import carregar_dependencias
-    from query.search.reranker import Reranker
 
+    caminho_no_projeto(args.saida)  # falha antes das buscas, não depois
     deps = carregar_dependencias()
-    reranker = Reranker()
-    itens = [(t, *primeiro_resultado(t, deps.store, deps, reranker)) for t in teses_da_coleta(deps.store)]
+    itens = [(t, *primeiro_resultado(t, deps.store, deps)) for t in teses_da_coleta(deps.store)]
     exportar_coleta(itens, args.saida, args.seed)
     print(f"{args.saida}: {len(itens)} linhas")
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
